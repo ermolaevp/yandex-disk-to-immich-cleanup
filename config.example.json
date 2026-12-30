@@ -1,0 +1,7 @@
+{
+  "immich_url": "https://photos.example.test/api",
+  "immich_key": "REPLACE_WITH_IMMICH_API_KEY",
+  "yandex_token": "REPLACE_WITH_YANDEX_OAUTH_TOKEN",
+  "yandex_folder": "disk:/Camera",
+  "immich_album": "Imported from Yandex"
+}

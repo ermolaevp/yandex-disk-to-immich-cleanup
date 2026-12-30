@@ -1,0 +1,13 @@
+.private/
+.env
+.env.*
+!.env.example
+*.log
+*.har
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
