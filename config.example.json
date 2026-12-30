@@ -1,5 +1,6 @@
 {
   "immich_url": "https://photos.example.test/api",
+  "allow_http_immich": false,
   "immich_key": "REPLACE_WITH_IMMICH_API_KEY",
   "yandex_token": "REPLACE_WITH_YANDEX_OAUTH_TOKEN",
   "yandex_folder": "disk:/Camera",

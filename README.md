@@ -10,7 +10,8 @@ deletion.
 
 ## Install
 
-Requires Python 3.11 or newer on Linux/macOS, HTTPS access to Immich, and enough
+Requires Python 3.11 or newer on Linux/macOS, access to Immich over HTTPS or
+explicitly enabled HTTP in a trusted internal network, and enough
 temporary disk space for approximately twice the largest file being imported.
 There are no third-party runtime dependencies. The REST integration targets
 Immich 3.4.x; other versions have not been verified. Tests use synthetic offline
@@ -41,13 +42,14 @@ built-in Immich host or account ID.
 
 | Parameter | Meaning |
 | --- | --- |
-| `immich_url` | Canonical HTTPS server URL; `/api` is added if absent. Reverse-proxy path prefixes are supported. |
+| `immich_url` | Canonical server URL; HTTPS by default. `/api` is added if absent. Reverse-proxy path prefixes are supported. |
+| `allow_http_immich` | Optional boolean, default `false`. Explicitly permits plaintext HTTP for a trusted internal Immich endpoint. |
 | `immich_key` | API key for the account containing or receiving originals. |
 | `yandex_token` | Yandex OAuth token with Disk read/write access. |
 | `yandex_folder` | Recursive source, such as `disk:/Camera` or `/Camera`. The Disk root is rejected. |
 | `immich_album` | Exact name of an owned destination album for unique media. Created by `import` if absent. |
 
-All five values are configuration fields. For unattended setup, copy
+For unattended setup, copy
 [`config.example.json`](config.example.json) into the private directory, replace
 the placeholders, and set directory mode `0700` and file mode `0600`. Existing
 configuration can be edited in place. A different server, account, folder, or
@@ -59,6 +61,72 @@ subcommand. Use that same directory for every command in the job:
 ```bash
 yandex-immich --state-dir .private/another-job setup
 ```
+
+### Independent profiles
+
+There is no limit on the number of users or profiles. Each invocation processes
+one profile selected by `--state-dir`, with its own API keys, configuration,
+cache, manifests, journal, and lock. An account is identified by its API key;
+profile directory names do not confer account access. One user can have several
+profiles, for example for separate source folders or jobs. Keep each profile's
+commands pointed at that same directory. Separate profiles can run independently;
+each running process hashes one original at a time.
+
+### Run beside Immich with a local API
+
+Use the internal API to keep Immich original streams inside the server or its
+private container network. Enable HTTP explicitly during setup with
+`--allow-http-immich`, or set `"allow_http_immich": true` in the private config.
+The API key is transmitted without TLS in this mode: use only a trusted internal
+endpoint. HTTP Immich connections bypass environment proxies, and API redirects
+are refused. Yandex retains its HTTPS transport and normal proxy support. HTTPS
+Immich connections continue to verify certificates and honor proxy settings.
+
+The flag does not make an external server local. Routing depends on where the
+tool runs, the configured address, and your network. Candidate originals are
+still read completely for hashing and rechecked before deletion; this uses disk
+I/O and local traffic. Yandex downloads and API access use the internet.
+
+For Docker, build the image from this checkout:
+
+```bash
+docker build --tag yandex-immich:local .
+umask 077
+PROFILE_DIR="$(pwd)/.private/profiles/example-job"
+mkdir -p "$PROFILE_DIR"
+chmod 700 "$PROFILE_DIR"
+
+immich_cleanup() {
+  docker run --rm -it --network immich_default \
+    --user "$(id -u):$(id -g)" \
+    --mount "type=bind,src=$PROFILE_DIR,dst=/state" \
+    yandex-immich:local "$@"
+}
+
+immich_cleanup setup --allow-http-immich \
+  --immich-url http://immich-server:2283 \
+  --yandex-folder 'disk:/Camera' --immich-album 'Imported from Yandex'
+immich_cleanup inventory
+immich_cleanup compare
+immich_cleanup status
+# Review the profile's comparison.json before continuing.
+immich_cleanup import
+immich_cleanup apply
+# Use `immich_cleanup apply --permanently` instead to bypass Trash.
+```
+
+Replace `immich_default` with Immich's existing Docker network and `immich-server`
+with its internal service name. Only the chosen profile directory is mounted;
+the container needs no media-library or database mount. UID/GID must match the
+profile's owner so that directory mode `0700` and file mode `0600` remain valid.
+Set `PROFILE_DIR` to a new private job directory and repeat setup for another
+profile. The same image handles any number of independent profiles.
+
+Alternatively, run the installed Python CLI on the server with a trusted local
+address, such as `http://127.0.0.1:2283`, and the same setup flag. Moving a job from
+an external HTTPS URL to an internal HTTP URL requires a new state directory:
+existing manifests remain bound to their original URL and accounts. Existing
+HTTPS config files need no migration; the absent HTTP option defaults to false.
 
 ### API permissions
 
@@ -152,6 +220,8 @@ erasure from backups or SSD storage.
 python -m pip install -e .
 python -m unittest discover -s tests -v
 python tools/check_public_tree.py
+docker build --tag yandex-immich:test .
+python tools/check_container.py --image yandex-immich:test
 ```
 
 Tests cover pagination and Unicode paths, account/folder boundaries, hash
