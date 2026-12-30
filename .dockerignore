@@ -1,0 +1,12 @@
+# Only public package inputs belong in the build context.
+**
+!Dockerfile
+!.dockerignore
+!pyproject.toml
+!README.md
+!LICENSE
+!src/
+src/*
+!src/yandex_immich_cleanup/
+src/yandex_immich_cleanup/*
+!src/yandex_immich_cleanup/*.py

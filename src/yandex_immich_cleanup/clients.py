@@ -21,7 +21,7 @@ FIELDS = 'path,name,type,size,created,modified,md5,sha256,resource_id'
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
-        raise Failure('API redirects are forbidden; configure the canonical HTTPS URL')
+        raise Failure('API redirects are forbidden; configure the canonical API URL')
 
 
 def trusted_download(url):
@@ -49,10 +49,15 @@ class DownloadRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class HTTP:
-    def __init__(self, sleep=time.sleep):
+    def __init__(self, sleep=time.sleep, *, use_env_proxy=True):
         self.sleep = sleep
-        self.api = urllib.request.build_opener(NoRedirect())
-        self.downloads = urllib.request.build_opener(DownloadRedirect())
+        def opener(redirect):
+            handlers = [redirect]
+            if not use_env_proxy:
+                handlers.insert(0, urllib.request.ProxyHandler({}))
+            return urllib.request.build_opener(*handlers)
+        self.api = opener(NoRedirect())
+        self.downloads = opener(DownloadRedirect())
 
     def open(self, service, url, method='GET', headers=None, data=None, *, retry=True, media=False):
         # Media endpoints are read-only. DELETE always reconciles in the workflow.

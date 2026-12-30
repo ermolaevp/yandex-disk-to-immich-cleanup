@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import urllib.parse
 
 from . import __version__
 from .clients import HTTP, Immich, Yandex
@@ -19,7 +20,9 @@ def parser():
                         help='Private state directory (default: .private/yandex-immich)')
     commands = result.add_subparsers(dest='command', required=True)
     setup = commands.add_parser('setup', help='Create private configuration with hidden key prompts')
-    setup.add_argument('--immich-url', help='Canonical Immich HTTPS URL, with or without /api')
+    setup.add_argument('--immich-url', help='Canonical Immich URL, with or without /api; HTTPS by default')
+    setup.add_argument('--allow-http-immich', action='store_true',
+                       help='Allow plaintext HTTP to a trusted internal Immich API; the key is sent without TLS')
     setup.add_argument('--yandex-folder', help='Source folder, for example disk:/Camera')
     setup.add_argument('--immich-album', help='Owned destination album for unique photos and videos')
     commands.add_parser('inventory', help='Recursively enumerate Yandex metadata only')
@@ -40,7 +43,8 @@ def execute(args):
         if args.command == 'setup':
             if path.exists():
                 raise Failure('Configuration already exists; edit its private config.json or use a new state directory')
-            config = {'immich_url': args.immich_url or input('Immich HTTPS server URL: ').strip(),
+            config = {'immich_url': args.immich_url or input('Immich server URL: ').strip(),
+                      'allow_http_immich': args.allow_http_immich,
                       'yandex_folder': args.yandex_folder or input('Yandex source folder (disk:/Camera): ').strip(),
                       'immich_album': args.immich_album or input('Immich destination album: ').strip(),
                       'immich_key': getpass.getpass('Immich API key (hidden): ').strip(),
@@ -73,7 +77,9 @@ def execute(args):
         config = validate_config(load(path))
         http = HTTP()
         yandex = Yandex(config['yandex_token'], config['yandex_folder'], http, allow_downloads=args.command == 'import')
-        immich = Immich(config['immich_url'], config['immich_key'], http)
+        # Local HTTP must not send the key or originals through an environment proxy.
+        immich_http = HTTP(use_env_proxy=False) if urllib.parse.urlsplit(config['immich_url']).scheme == 'http' else http
+        immich = Immich(config['immich_url'], config['immich_key'], immich_http)
         workflow = Workflow(config, state, yandex, immich, progress=lambda text: print(text, flush=True))
         workflow.authenticate()
         if args.command == 'inventory':

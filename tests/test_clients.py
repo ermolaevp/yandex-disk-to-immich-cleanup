@@ -38,6 +38,24 @@ class CommonTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(Failure):
                 immich_url(value)
 
+    def test_local_http_requires_explicit_boolean_opt_in(self):
+        value = 'http://immich-server:2283'
+        with self.assertRaises(Failure):
+            validate_config({**CONFIG, 'immich_url': value})
+        self.assertFalse(validate_config(copy.deepcopy(CONFIG))['allow_http_immich'])
+        config = validate_config({**CONFIG, 'immich_url': value, 'allow_http_immich': True})
+        self.assertEqual(config['immich_url'], value + '/api')
+        for flag in ('false', 'true', 1, None):
+            with self.subTest(flag=flag), self.assertRaises(Failure):
+                validate_config({**CONFIG, 'allow_http_immich': flag})
+        for bad in ('ftp://immich-server', 'http://key@immich-server', 'http://@immich-server',
+                    'http://immich-server/?', 'http://immich-server/#', 'http://immich-server:0',
+                    'http://immich-server:', 'http://immich-server:65536', 'http://immich-server/\napi'):
+            with self.subTest(url=bad), self.assertRaises(Failure):
+                immich_url(bad, allow_http=True)
+        self.assertEqual(immich_url('http://[::1]:2283/prefix/api', allow_http=True),
+                         'http://[::1]:2283/prefix/api')
+
     def test_private_modes_and_symlinks(self):
         with tempfile.TemporaryDirectory() as directory:
             state = private_dir(Path(directory) / 'state')
@@ -84,6 +102,31 @@ class CommonTests(unittest.TestCase):
             value = load(args.state_dir / 'config.json')
             self.assertEqual(value['immich_url'], CONFIG['immich_url'])
             self.assertEqual((args.state_dir / 'config.json').stat().st_mode & 0o777, 0o600)
+
+    def test_setup_local_http_and_transport_selection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / 'state'
+            args = parser().parse_args(['--state-dir', str(state), 'setup', '--allow-http-immich',
+                '--immich-url', 'http://immich-server:2283', '--yandex-folder', ROOT, '--immich-album', 'Imported'])
+            with patch('getpass.getpass', side_effect=['example-immich-secret', 'example-yandex-secret']), patch('sys.stdout', new_callable=io.StringIO):
+                execute(args)
+            self.assertTrue(load(state / 'config.json')['allow_http_immich'])
+            for url, flag, direct in [('http://immich-server:2283/api', True, True),
+                                       ('HTTP://immich-server:2283/api', True, True),
+                                       (CONFIG['immich_url'], False, False),
+                                       (CONFIG['immich_url'], True, False)]:
+                save(state / 'config.json', {**CONFIG, 'immich_url': url, 'allow_http_immich': flag})
+                yandex_http, immich_http = Mock(), Mock()
+                with patch('yandex_immich_cleanup.cli.HTTP', side_effect=[yandex_http, immich_http]) as http, \
+                     patch('yandex_immich_cleanup.cli.Workflow') as workflow, patch('sys.stdout', new_callable=io.StringIO):
+                    workflow.return_value.inventory.return_value = {}
+                    execute(parser().parse_args(['--state-dir', str(state), 'inventory']))
+                    yandex, immich = workflow.call_args.args[2:4]
+                    self.assertIs(yandex.http, yandex_http)
+                    self.assertIs(immich.http, immich_http if direct else yandex_http)
+                    self.assertEqual(http.call_count, 2 if direct else 1)
+                    if direct:
+                        self.assertEqual(http.call_args.kwargs, {'use_env_proxy': False})
 
     def test_status_uses_no_network(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(HTTP, 'open') as network:

@@ -180,14 +180,21 @@ def stream_hash(response, expected=None, output=None):
     return {'size': size, **{name: value.hexdigest() for name, value in hashes.items()}}
 
 
-def immich_url(value):
+def immich_url(value, *, allow_http=False):
+    if type(allow_http) is not bool:
+        raise Failure('allow_http_immich must be a boolean')
     try:
+        if not isinstance(value, str) or not value or any(c.isspace() or ord(c) < 32 for c in value):
+            raise ValueError()
         parsed = urllib.parse.urlsplit(value)
-        if (parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password
-                or parsed.query or parsed.fragment or parsed.port == 0):
+        schemes = ('https', 'http') if allow_http else ('https',)
+        if (parsed.scheme not in schemes or not parsed.hostname or parsed.username is not None
+                or parsed.password is not None or '?' in value or '#' in value
+                or parsed.port == 0 or parsed.netloc.endswith(':')):
             raise ValueError()
     except ValueError:
-        raise Failure('Immich URL must use HTTPS without embedded credentials, query, or fragment') from None
+        detail = 'HTTPS or explicitly enabled HTTP' if allow_http else 'HTTPS (local HTTP requires allow_http_immich=true)'
+        raise Failure('Immich URL must use ' + detail + ' without embedded credentials, whitespace, query, or fragment') from None
     value = value.rstrip('/')
     return value if value.endswith('/api') else value + '/api'
 
@@ -197,7 +204,8 @@ def validate_config(config):
         token = config.get(key)
         if not isinstance(token, str) or not token or len(token) > 8192 or any(c.isspace() for c in token):
             raise Failure('Missing or invalid ' + key)
-    config['immich_url'] = immich_url(config.get('immich_url', ''))
+    config['allow_http_immich'] = config.get('allow_http_immich', False)
+    config['immich_url'] = immich_url(config.get('immich_url', ''), allow_http=config['allow_http_immich'])
     config['yandex_folder'] = folder(config.get('yandex_folder'))
     album = config.get('immich_album')
     if not isinstance(album, str) or not album.strip() or any(ord(c) < 32 for c in album):
